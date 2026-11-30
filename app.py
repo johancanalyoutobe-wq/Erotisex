@@ -82,6 +82,12 @@ def init_db():
         )
     ''')
 
+    columnas_anuncios = [col[1] for col in cursor.execute('PRAGMA table_info(anuncios)').fetchall()]
+    if 'destacado_borde' not in columnas_anuncios:
+        cursor.execute('ALTER TABLE anuncios ADD COLUMN destacado_borde INTEGER DEFAULT 0')
+    if 'posicion_vip' not in columnas_anuncios:
+        cursor.execute('ALTER TABLE anuncios ADD COLUMN posicion_vip INTEGER DEFAULT 0')
+
     conn.commit()
     conn.close()
 
