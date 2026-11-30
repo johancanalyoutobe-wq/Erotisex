@@ -4,16 +4,27 @@
     <meta charset="UTF-8">
     <title>Erotisex | Moderación de Anuncios</title>
     <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
         body { background-color: #0f0f12; color: white; font-family: sans-serif; padding: 20px; }
+        h1 { margin-bottom: 10px; }
         table { width: 100%; border-collapse: collapse; margin-top: 20px; }
         th, td { border: 1px solid #2a2a3a; padding: 12px; text-align: left; }
         th { background-color: #1a1a24; }
         .btn-delete { background-color: #ff2a6d; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+        .flash-msg { background: #1e293b; border: 1px solid #ff2a6d; color: #fff; padding: 10px 14px; border-radius: 6px; margin: 15px 0; }
     </style>
 </head>
 <body>
     <h1>Panel de Moderación de Anuncios</h1>
-    <p><a href="/" style="color: #ff2a6d;">← Volver al sitio web</a></p>
+    <p><a href="{{ url_for('home') }}" style="color: #ff2a6d;">← Volver al sitio web</a></p>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="flash-msg">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
 
     <table>
         <thead>
@@ -21,7 +32,7 @@
                 <th>ID</th>
                 <th>Título</th>
                 <th>Ubicación</th>
-                <th>Fecha</th>
+                <th>Categoría</th>
                 <th>Acción</th>
             </tr>
         </thead>
@@ -29,11 +40,11 @@
             {% for ad in ads %}
             <tr>
                 <td>{{ ad.id }}</td>
-                <td>{{ ad.title }}</td>
-                <td>{{ ad.city }}, {{ ad.department }}</td>
-                <td>{{ ad.created_at }}</td>
+                <td>{{ ad.titulo }}</td>
+                <td>{{ ad.ciudad }}, {{ ad.departamento }} ({{ ad.pais }})</td>
+                <td>{{ ad.categoria }}</td>
                 <td>
-                    <form action="/admin/eliminar/{{ ad.id }}" method="POST" onsubmit="return confirm('¿Seguro deseas eliminar este anuncio?');">
+                    <form action="{{ url_for('admin_eliminar_anuncio', id=ad.id) }}" method="POST" onsubmit="return confirm('¿Seguro deseas eliminar este anuncio?');">
                         <button type="submit" class="btn-delete">Eliminar</button>
                     </form>
                 </td>
