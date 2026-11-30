@@ -1,11 +1,12 @@
 import os
 import sqlite3
+import uuid
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
 from werkzeug.utils import secure_filename
 from authlib.integrations.flask_client import OAuth
 
 app = Flask(__name__)
-app.secret_key = 'clave_secreta_erotisex_2026'
+app.secret_key = os.environ.get('SECRET_KEY', 'clave_secreta_erotisex_2026')
 
 # Permite cookies/tokens OAuth en entorno local HTTP
 os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'
@@ -23,8 +24,8 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 oauth = OAuth(app)
 google = oauth.register(
     name='google',
-    client_id='733970818476-ig4o4pj5l17f2a7kskb122io8jsm8p7d.apps.googleusercontent.com',
-    client_secret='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',
+    client_id=os.environ.get('GOOGLE_CLIENT_ID', '733970818476-ig4o4pj5l17f2a7kskb122io8jsm8p7d.apps.googleusercontent.com'),
+    client_secret=os.environ.get('GOOGLE_CLIENT_SECRET', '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'),
     server_metadata_url='https://accounts.google.com/.well-known/openid-configuration',
     client_kwargs={'scope': 'openid email profile'}
 )
@@ -49,7 +50,7 @@ def get_db_connection():
 def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
-    
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS usuarios (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,10 +76,12 @@ def init_db():
             telegram TEXT,
             fotos TEXT,
             videos TEXT,
+            destacado_borde INTEGER DEFAULT 0,
+            posicion_vip INTEGER DEFAULT 0,
             FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
         )
     ''')
-    
+
     conn.commit()
     conn.close()
 
@@ -92,7 +95,6 @@ def home():
     ciudad = request.args.get('ciudad', '')
     busqueda = request.args.get('busqueda', '')
 
-    # Verificamos si el usuario realizó alguna búsqueda
     busqueda_realizada = any([pais, categoria, departamento, ciudad, busqueda]) or ('pais' in request.args)
 
     anuncios = []
@@ -180,7 +182,7 @@ def login_google():
 def google_callback():
     token = google.authorize_access_token()
     user_info = token.get('userinfo')
-    
+
     if not user_info:
         flash('No se pudo autenticar con Google.', 'error')
         return redirect(url_for('login'))
@@ -191,7 +193,10 @@ def google_callback():
     usuario = conn.execute('SELECT * FROM usuarios WHERE email = ?', (google_email,)).fetchone()
 
     if not usuario:
-        conn.execute('INSERT INTO usuarios (email, password, publicaciones_gratis) VALUES (?, ?, 4)', (google_email, 'oauth_google'))
+        conn.execute(
+            'INSERT INTO usuarios (email, password, tokens, publicaciones_gratis) VALUES (?, ?, 40, 4)',
+            (google_email, 'oauth_google')
+        )
         conn.commit()
         usuario = conn.execute('SELECT * FROM usuarios WHERE email = ?', (google_email,)).fetchone()
 
@@ -216,6 +221,12 @@ def panel():
     anuncios = conn.execute('SELECT * FROM anuncios WHERE usuario_id = ? ORDER BY id DESC', (session['usuario_id'],)).fetchall()
     conn.close()
 
+    if not usuario:
+        session.clear()
+        return redirect(url_for('login'))
+
+    return render_template('panel.html', usuario=usuario, anuncios=anuncios)
+
 @app.route('/publicar', methods=['GET', 'POST'])
 def publicar():
     if 'usuario_id' not in session:
@@ -224,10 +235,9 @@ def publicar():
     conn = get_db_connection()
     usuario = conn.execute('SELECT * FROM usuarios WHERE id = ?', (session['usuario_id'],)).fetchone()
 
-    # Validar que tenga al menos 10 tokens base
     if not usuario or usuario['tokens'] < 10:
         conn.close()
-        flash('Saldo insuficiente. Necesitas al menos 10 Tokens para publicar.')
+        flash('Saldo insuficiente. Necesitas al menos 10 Tokens para publicar.', 'error')
         return redirect(url_for('recargar'))
 
     if request.method == 'POST':
@@ -241,44 +251,40 @@ def publicar():
         whatsapp = request.form['whatsapp']
         telegram = request.form.get('telegram', '')
 
-        # Opciones de destaque VIP
         destacado_borde = 1 if request.form.get('destacado_borde') else 0
         posicion_vip = 1 if request.form.get('posicion_vip') else 0
 
-        # Cálculo del costo total en tokens
         costo_total = 10
         if destacado_borde:
             costo_total += 5
         if posicion_vip:
             costo_total += 10
 
-        # Validar si le alcanza el saldo para los extras
         if usuario['tokens'] < costo_total:
             conn.close()
-            flash(f'Saldo insuficiente. Esta publicación requiere {costo_total} Tokens y dispones de {usuario["tokens"]}.')
+            flash(f'Saldo insuficiente. Esta publicación requiere {costo_total} Tokens y dispones de {usuario["tokens"]}.', 'error')
             return redirect(url_for('publicar'))
 
-        # Procesar fotos
         fotos = request.files.getlist('fotos')
         nombres_fotos = []
         for foto in fotos:
             if foto and foto.filename != '':
-                filename = secure_filename(foto.filename)
+                nombre_limpio = secure_filename(foto.filename)
+                filename = f"{uuid.uuid4().hex}_{nombre_limpio}"
                 foto.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
                 nombres_fotos.append(filename)
         fotos_str = ','.join(nombres_fotos)
 
-        # Procesar videos
         videos = request.files.getlist('videos')
         nombres_videos = []
         for video in videos:
             if video and video.filename != '':
-                filename = secure_filename(video.filename)
+                nombre_limpio = secure_filename(video.filename)
+                filename = f"{uuid.uuid4().hex}_{nombre_limpio}"
                 video.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
                 nombres_videos.append(filename)
         videos_str = ','.join(nombres_videos)
 
-        # Guardar anuncio con los campos VIP
         conn.execute('''
             INSERT INTO anuncios (
                 usuario_id, titulo, categoria, edad, pais,
@@ -291,14 +297,13 @@ def publicar():
             fotos_str, videos_str, destacado_borde, posicion_vip
         ))
 
-        # Descontar el consumo calculado
         nuevos_tokens = usuario['tokens'] - costo_total
         conn.execute('UPDATE usuarios SET tokens = ? WHERE id = ?', (nuevos_tokens, session['usuario_id']))
 
         conn.commit()
         conn.close()
 
-        flash(f'Anuncio publicado exitosamente. Se descontaron {costo_total} Tokens.')
+        flash(f'Anuncio publicado exitosamente. Se descontaron {costo_total} Tokens.', 'success')
         return redirect(url_for('panel'))
 
     conn.close()
@@ -314,6 +319,7 @@ def eliminar_anuncio(anuncio_id):
     conn.commit()
     conn.close()
 
+    flash('Anuncio eliminado.', 'success')
     return redirect(url_for('panel'))
 
 @app.route('/eliminar_cuenta', methods=['POST'])
@@ -336,7 +342,7 @@ def detalle_anuncio(anuncio_id):
     conn = get_db_connection()
     anuncio = conn.execute('SELECT * FROM anuncios WHERE id = ?', (anuncio_id,)).fetchone()
     conn.close()
-    
+
     if anuncio is None:
         return "Anuncio no encontrado", 404
 
@@ -375,24 +381,45 @@ def admin_eliminar_anuncio(id):
 def recargar():
     if 'usuario_id' not in session:
         return redirect(url_for('login'))
-    return render_template('recargar.html')
 
+    conn = get_db_connection()
+    usuario = conn.execute('SELECT * FROM usuarios WHERE id = ?', (session['usuario_id'],)).fetchone()
+    conn.close()
+
+    tokens_actuales = usuario['tokens'] if usuario else 0
+    return render_template('recargar.html', tokens=tokens_actuales)
+
+@app.route('/procesar_pago/<int:cantidad>')
+def procesar_pago(cantidad):
+    if 'usuario_id' not in session:
+        return redirect(url_for('login'))
+
+    if cantidad not in (50, 100, 200):
+        flash('Paquete de tokens no válido.', 'error')
+        return redirect(url_for('recargar'))
+
+    conn = get_db_connection()
+    conn.execute('UPDATE usuarios SET tokens = tokens + ? WHERE id = ?', (cantidad, session['usuario_id']))
+    conn.commit()
+    conn.close()
+
+    flash(f'Se acreditaron {cantidad} Tokens a tu cuenta.', 'success')
+    return redirect(url_for('panel'))
 
 @app.route('/webhook/pago', methods=['POST'])
 def webhook_pago():
     data = request.get_json() or request.form
-    
-    # La pasarela envía el ID del usuario y los tokens acreditados
+
     usuario_id = data.get('external_reference') or data.get('usuario_id')
     tokens_comprados = data.get('tokens')
-    
+
     if usuario_id and tokens_comprados:
         conn = get_db_connection()
         conn.execute('UPDATE usuarios SET tokens = tokens + ? WHERE id = ?', (int(tokens_comprados), int(usuario_id)))
         conn.commit()
         conn.close()
         return jsonify({'status': 'success', 'message': 'Tokens acreditados automáticamente'}), 200
-        
+
     return jsonify({'status': 'error', 'message': 'Datos inválidos'}), 400
 
 if __name__ == '__main__':
